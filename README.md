@@ -1,255 +1,107 @@
-# 🚀 Lead Automation Platform (Spec-Driven Design)
+# Lead Automation Platform
 
-Sistema de automação de captação, qualificação e atendimento de leads com integração a canais externos (WhatsApp, email, APIs), baseado em arquitetura orientada a especificações (**Spec-Driven Design**).
+Plataforma de automação de captação e qualificação de leads (FastAPI + Celery + Redis + PostgreSQL). O código segue uma árvore **domain / services / infra / workers** orientada a especificações de comportamento.
 
----
-
-# 📌 1. Visão Geral
-
-Este sistema permite:
-
-* Captar leads de múltiplas fontes
-* Classificar automaticamente (IA ou regras)
-* Executar automações (workflows)
-* Integrar com serviços externos
-* Monitorar e escalar operações
+**Stack:** API REST (FastAPI), filas (Celery + Redis), persistência (Postgres), workers em processo separado.
 
 ---
 
-# 🎯 2. Problema
+## Como subir o projeto
 
-Empresas (ex: escritórios de advocacia, serviços locais) enfrentam:
+### 1. Requesitos
 
-* Leads não respondidos
-* Tempo alto de atendimento
-* Falta de organização
-* Perda de oportunidades
+**Pré-requisitos:** Python 3.11+, PostgreSQL e Redis acessíveis na máquina (serviços locais ou remotos).
 
----
+1. Crie o banco (ex.: `createdb leads` ou equivalente) e um usuário com permissão de escrita.
 
-# 💡 3. Solução
+2. Configure o ambiente (na raiz do repositório):
 
-Uma plataforma que:
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate   # Windows: .venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
 
-1. Recebe leads automaticamente
-2. Processa e classifica
-3. Executa ações (mensagem, CRM, etc.)
-4. Mantém histórico e métricas
+3. Crie um arquivo `.env` com URLs apontando para **localhost** (ajuste usuário, senha e porta do Postgres se necessário):
 
----
+   ```env
+   DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/leads
+   CELERY_BROKER_URL=redis://localhost:6379/0
+   CELERY_RESULT_BACKEND=redis://localhost:6379/1
+   ```
 
-# 🧠 4. Abordagem: Spec-Driven Design
+4. Suba a API (um terminal):
 
-O sistema é guiado por **especificações de comportamento**, não apenas código.
+   ```bash
+   uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+   ```
 
-Cada funcionalidade é definida por:
+5. Suba o worker Celery (outro terminal, mesmo venv e mesmo `.env`):
 
-* Input esperado
-* Regras de negócio
-* Output esperado
-* Efeitos colaterais (side effects)
+   ```bash
+   celery -A app.workers.celery_app:celery_app worker --loglevel=info
+   ```
 
----
-
-# 🧩 5. Domínios do Sistema
-
-## 5.1 Lead
-
-Representa um potencial cliente.
-
-**Atributos:**
-
-* id
-* nome
-* telefone
-* origem
-* status (novo, qualificado, perdido)
-* score
+Garanta que Postgres e Redis já estejam aceitando conexões antes de iniciar a API e o worker.
 
 ---
 
-## 5.2 Atendimento
+### 2. Com Docker
 
-Gerencia interação com o lead.
+1. Copie as variáveis de ambiente (valores já usam os hostnames da rede Docker):
 
----
+   ```bash
+   cp .env.example .env
+   ```
 
-## 5.3 Automação
+   Dentro dos containers, `DATABASE_URL` usa o host `postgres` e o Celery usa `redis`. No **host**, o Postgres do compose está exposto na porta **5433** (`localhost:5433`) para reduzir conflito com um Postgres local na 5432.
 
-Define workflows automáticos.
+2. Suba todos os serviços:
 
----
-
-## 5.4 Integração
-
-Responsável por comunicação com APIs externas.
-
----
-
-# ⚙️ 6. Especificações (Specs)
+   ```bash
+   docker compose up --build
+   ```
 
 ---
 
-## 📌 Spec: Criar Lead
+## Documentação da API
 
-**Input:**
+Com a API no ar (`http://localhost:8000` por padrão):
 
-```json
-{
-  "nome": "João",
-  "telefone": "999999999",
-  "origem": "landing_page"
-}
-```
+| Recurso | URL |
+|--------|-----|
+| **Swagger UI** (testar endpoints) | [http://localhost:8000/docs](http://localhost:8000/docs) |
+| **ReDoc** | [http://localhost:8000/redoc](http://localhost:8000/redoc) |
+| **OpenAPI JSON** | [http://localhost:8000/openapi.json](http://localhost:8000/openapi.json) |
 
-**Regras:**
-
-* Telefone obrigatório
-* Não duplicar leads
-
-**Output:**
-
-* Lead criado no banco
-
-**Side Effects:**
-
-* Disparar workflow de boas-vindas
+**Sanidade:** `GET /health`  
+**Exemplo de negócio:** `POST /leads` com JSON `nome`, `telefone`, `origem` (telefone duplicado → `409`).
 
 ---
 
-## 📌 Spec: Classificar Lead
+## Resumo do projeto
 
-**Input:**
+- **Objetivo:** receber leads, classificar, disparar automações e integrar com canais (WhatsApp, e-mail, webhooks, CRM) — em evolução.
+- **Fluxo desejado:** lead entra → persiste → classificação / score → workflow → mensagens e logs.
+- **Estrutura de pastas:**
 
-* Lead existente
+  ```
+  app/
+   ├── domain/     # regras de domínio
+   ├── specs/      # especificações de comportamento
+   ├── services/   # casos de uso
+   ├── schemas/    # contratos HTTP (Pydantic)
+   ├── infra/      # banco, utilitários (ex.: espera do Postgres)
+   └── workers/    # Celery (tarefas assíncronas)
+  ```
 
-**Regras:**
+- **Spec principal já refletida na API:** criar lead com telefone único; após criar, uma task Celery atualiza o score (stub de classificação).
 
-* Score baseado em:
-
-  * origem
-  * interação
-  * palavras-chave
-
-**Output:**
-
-* Atualização do score
-
----
-
-## 📌 Spec: Enviar Mensagem
-
-**Input:**
-
-* ID do lead
-* Template
-
-**Regras:**
-
-* Validar canal disponível
-
-**Output:**
-
-* Mensagem enviada
-
-**Side Effects:**
-
-* Log de envio
+Integrações futuras e roadmap mais amplo continuam alinhados à visão de *Spec-Driven Design* (input, regras, output, efeitos colaterais por funcionalidade).
 
 ---
 
-## 📌 Spec: Executar Workflow
-
-**Input:**
-
-* Evento (ex: lead_created)
-
-**Regras:**
-
-* Executar sequência de ações
-
-**Output:**
-
-* Execução registrada
-
----
-
-# 🔄 7. Fluxo Principal
-
-```mermaid
-graph TD
-A[Lead entra] --> B[Salvar no banco]
-B --> C[Classificar]
-C --> D[Disparar workflow]
-D --> E[Enviar mensagem]
-E --> F[Registrar log]
-```
-
----
-
-# 🏗️ 8. Arquitetura
-
-```
-app/
- ├── domain/        # Regras de negócio
- ├── specs/         # Especificações
- ├── services/      # Casos de uso
- ├── infra/         # Banco, APIs externas
- ├── workers/       # Processamento assíncrono
- └── api/           # Endpoints
-```
-
----
-
-# 🔌 9. Integrações
-
-* WhatsApp API
-* Email SMTP
-* Webhooks
-* CRM externo
-
----
-
-# 🐳 10. Execução com Docker
-
-## Stack local
-
-| Componente | Tecnologia | Papel |
-|------------|------------|--------|
-| API | FastAPI + Uvicorn | HTTP síncrono, validação, persistência |
-| Worker | Celery | Tarefas assíncronas (ex.: pós-criação de lead) |
-| Fila | Redis | Broker e backend de resultados do Celery |
-| Banco | PostgreSQL | Dados de leads |
-| Ambiente | Docker Compose | Rede isolada entre serviços |
-
-Variáveis principais (veja [.env.example](.env.example)):
-
-* `DATABASE_URL` — URL SQLAlchemy (`postgresql+psycopg://…@postgres:5432/leads` dentro da rede Docker)
-* `CELERY_BROKER_URL` — Redis broker (`redis://redis:6379/0`)
-* `CELERY_RESULT_BACKEND` — Redis para resultados (`redis://redis:6379/1`)
-
-Antes do primeiro `up`, copie o exemplo de ambiente:
-
-```bash
-cp .env.example .env
-```
-
-O Postgres é publicado na porta **5433** do host (`5433:5432`) para evitar conflito com um PostgreSQL já instalado na 5432. Dentro dos containers continue usando o hostname `postgres` e a porta interna `5432`.
-
-## Subir o ambiente
-
-```bash
-docker compose up --build
-```
-
-## Verificação rápida
-
-* `GET http://localhost:8000/health` — status da API
-* `POST http://localhost:8000/leads` — JSON com `nome`, `telefone`, `origem` (spec *Criar Lead*); telefone duplicado responde `409`
-
----
-
-# 🧪 11. Testes
+## Testes
 
 ```bash
 pytest
@@ -257,41 +109,6 @@ pytest
 
 ---
 
-# 📊 12. Observabilidade
-
-* Logs estruturados
-* Monitoramento de filas
-* Métricas de execução
-
----
-
-# 🔐 13. Requisitos Não Funcionais
-
-* Escalabilidade (fila + workers)
-* Baixa latência
-* Resiliência (retry automático)
-* Segurança (auth + validação)
-
----
-
-# 🚀 14. Roadmap
-
-* [ ] Dashboard web
-* [ ] IA mais avançada
-* [ ] Integração com pagamentos
-* [ ] Multi-tenant (SaaS)
-
----
-
-# 🧑‍💻 15. Contribuição
-
-1. Fork
-2. Criar branch
-3. Commit
-4. Pull request
-
----
-
-# 📄 16. Licença
+## Licença
 
 MIT
